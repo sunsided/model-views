@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/model-views.svg)](https://crates.io/crates/model-views)
 [![Documentation](https://docs.rs/model-views/badge.svg)](https://docs.rs/model-views)
 [![License: EUPL-1.2](https://img.shields.io/badge/License-EUPL--1.2-blue.svg)](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12)
-[![Rust Version](https://img.shields.io/badge/rust-1.90%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust Version](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org)
 
 Type-safe view types for different access modes on data models.
 

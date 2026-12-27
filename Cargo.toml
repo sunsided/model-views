@@ -7,7 +7,7 @@ default-members = ["crates/model-views", "crates/model-views-derive"]
 version = "0.1.1"
 license = "EUPL-1.2"
 edition = "2024"
-rust-version = "1.90.0"
+rust-version = "1.100.0"
 authors = [
     "Markus Mayer <markus.mayer@median-kliniken.de>",
 ]
