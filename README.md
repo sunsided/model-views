@@ -24,7 +24,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-model-views = "0.1"
+model-views = "0.2"
 serde = { version = "1", features = ["derive"] } # only for #[views(serde)]
 ```
 
