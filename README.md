@@ -2,7 +2,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/model-views.svg)](https://crates.io/crates/model-views)
 [![Documentation](https://docs.rs/model-views/badge.svg)](https://docs.rs/model-views)
-[![License: EUPL-1.2](https://img.shields.io/badge/License-EUPL--1.2-blue.svg)](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12)
+[![License: EUPL-1.2 OR MIT OR Apache-2.0](https://img.shields.io/badge/License-EUPL--1.2%20OR%20MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![Rust Version](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org)
 
 Type-safe view types for different access modes on data models.
@@ -155,4 +155,8 @@ This library is particularly useful for:
 
 ## License
 
-Licensed under the European Union Public Licence (EUPL), Version 1.2.
+Licensed under any of the following, at your option:
+
+- [European Union Public Licence, Version 1.2](https://github.com/sunsided/model-views/blob/main/LICENSE-EUPL.md)
+- [MIT License](https://github.com/sunsided/model-views/blob/main/LICENSE-MIT)
+- [Apache License, Version 2.0](https://github.com/sunsided/model-views/blob/main/LICENSE-APACHE)

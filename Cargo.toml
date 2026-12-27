@@ -5,7 +5,7 @@ default-members = ["crates/model-views", "crates/model-views-derive"]
 
 [workspace.package]
 version = "0.1.1"
-license = "EUPL-1.2"
+license = "EUPL-1.2 OR MIT OR Apache-2.0"
 edition = "2024"
 rust-version = "1.100.0"
 authors = [
