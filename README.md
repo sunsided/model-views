@@ -25,6 +25,7 @@ Add this to your `Cargo.toml`:
 ```toml
 [dependencies]
 model-views = "0.1"
+serde = { version = "1", features = ["derive"] } # only for #[views(serde)]
 ```
 
 ### Basic Example
@@ -90,6 +91,14 @@ Control field visibility in each view mode:
 - `patch = "optional"` - Field is wrapped in `Patch<Option<T>>`
 - `patch = "forbidden"` - Field is excluded
 
+With `#[views(serde)]`, a missing field is `Patch::Ignore`. `null` clears an `"optional"` field
+(`Patch::Update(None)`) and is an error for a `"required"` one, unless its type is an `Option`.
+
+### Field Types
+
+Fields can be primitives, `String`, other `Views` models, and `Option<T>` or `Vec<T>` of these.
+Patching a `Vec<T>` replaces the whole list, so its items use the Create view.
+
 ### Nested Models
 
 ```rust
@@ -115,7 +124,7 @@ The `Patch<T>` enum makes update intent explicit:
 use model_views::Patch;
 
 // Explicitly ignore a field
-let no_change = Patch::Ignore;
+let no_change = Patch::<String>::Ignore;
 
 // Update a field to a new value
 let update = Patch::Update("new value".to_string());
@@ -130,7 +139,7 @@ let patch: Patch<String> = Some("value".to_string()).into();
 The following cargo features are available:
 
 - `derive` (default) - Enables the `#[derive(Views)]` macro
-- `serde` - Adds `Serialize`/`Deserialize` support for `Patch<T>`
+- `serde` (default) - Adds `Serialize`/`Deserialize` support for `Patch<T>`
 - `uuid` - Implements `View` for `uuid::Uuid`
 - `chrono` - Implements `View` for `chrono::DateTime<Utc>`
 

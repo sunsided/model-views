@@ -14,7 +14,7 @@ readme = "../../README.md"
 [features]
 default = ["derive", "serde"]
 derive = ["dep:model-views-derive"]
-serde = ["dep:serde", "serde/derive", "serde/alloc"]
+serde = ["dep:serde", "serde/derive", "serde/alloc", "uuid?/serde", "chrono?/serde"]
 uuid = ["dep:uuid"]
 chrono = ["dep:chrono"]
 
@@ -24,7 +24,13 @@ model-views-derive = { version = "0.1.1", path = "../model-views-derive", option
 serde = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [[test]]
 name = "derive"
 path = "tests/derive.rs"
 required-features = ["derive"]
+
+[lints]
+workspace = true

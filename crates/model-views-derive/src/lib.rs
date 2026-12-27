@@ -30,7 +30,7 @@
 //!   - `"forbidden"`: Field is excluded from this view
 //!
 //! - `#[views(patch = "policy")]`: Controls field visibility in the Patch view
-//!   - `"patch"` (default): Field is wrapped in `Patch<T>`
+//!   - `"required"` (default): Field is wrapped in `Patch<T>`
 //!   - `"optional"`: Field is wrapped in `Patch<Option<T>>`
 //!   - `"forbidden"`: Field is excluded from this view
 //!
@@ -41,14 +41,16 @@
 //!
 //! # Example
 //!
-//! ```rust,ignore
+//! ```rust
+//! use model_views::Views;
+//!
 //! #[derive(Views)]
 //! #[views(serde)]
 //! struct User {
 //!     #[views(get = "required", create = "forbidden", patch = "forbidden")]
 //!     id: i64,
 //!     
-//!     #[views(get = "required", create = "required", patch = "patch")]
+//!     #[views(get = "required", create = "required", patch = "required")]
 //!     name: String,
 //!     
 //!     #[views(get = "optional", create = "optional", patch = "optional")]
@@ -57,45 +59,88 @@
 //! ```
 //!
 //! This generates:
-//! - `UserGet` with `id: i64`, `name: String`, `email: Option<Option<String>>`
-//! - `UserCreate` with `name: String`, `email: Option<Option<String>>`
+//! - `UserGet` with `id: i64`, `name: String`, `email: Option<String>`
+//! - `UserCreate` with `name: String`, `email: Option<String>`
 //! - `UserPatch` with `name: Patch<String>`, `email: Patch<Option<String>>`
 
-#![allow(clippy::option_if_let_else)]
+// Triggered by code that darling's derives generate.
+#![allow(clippy::needless_continue, clippy::option_if_let_else)]
 
-use darling::{FromDeriveInput, FromField, util::Ignored};
+use darling::{FromDeriveInput, FromField, FromMeta, util::Ignored};
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{DeriveInput, Type, parse_macro_input};
-
-const BASE_CRATE: &str = "model_views";
+use syn::{Attribute, DeriveInput, Meta, Token, Type, parse_macro_input, punctuated::Punctuated};
 
 #[derive(FromDeriveInput)]
-#[darling(attributes(views))]
+#[darling(attributes(views), supports(struct_named))]
 struct ViewsInput {
     ident: syn::Ident,
     vis: syn::Visibility,
     generics: syn::Generics,
     data: darling::ast::Data<Ignored, ViewsField>,
-    /// Path (string) to base crate, e.g. "`model_views`"
-    #[darling(default)]
-    crate_: Option<String>,
+    /// Path to base crate, e.g. "`model_views`"
+    #[darling(default, rename = "crate")]
+    crate_: Option<syn::Path>,
     /// Whether to derive serde traits for the generated types
     #[darling(default)]
-    serde: Option<bool>,
+    serde: bool,
 }
 
-#[derive(FromField, Clone)]
-#[darling(attributes(views))]
+#[derive(FromField)]
+#[darling(attributes(views), forward_attrs(serde, doc))]
 struct ViewsField {
     ident: Option<syn::Ident>,
     ty: Type,
+    attrs: Vec<Attribute>,
     #[darling(default)]
-    get: Option<String>,
+    get: Policy,
     #[darling(default)]
-    create: Option<String>,
+    create: Policy,
     #[darling(default)]
-    patch: Option<String>,
+    patch: Policy,
+}
+
+/// How a field appears in one view mode
+#[derive(FromMeta, Clone, Copy, Default)]
+enum Policy {
+    #[default]
+    Required,
+    Optional,
+    Forbidden,
+}
+
+/// Parses the comma-separated entries of a `#[serde(...)]` attribute.
+fn serde_entries(attr: &Attribute) -> syn::Result<Punctuated<Meta, Token![,]>> {
+    attr.parse_args_with(Punctuated::parse_terminated)
+}
+
+/// Copies a model field's attributes. With `reset_default`, a plain `#[serde(default)]`
+/// replaces the model's own default, which has the unwrapped type and would turn a
+/// missing field into a value.
+fn field_attrs(
+    attrs: &[Attribute],
+    with_serde: bool,
+    reset_default: bool,
+) -> proc_macro2::TokenStream {
+    let mut out = proc_macro2::TokenStream::new();
+    for attr in attrs {
+        if !attr.path().is_ident("serde") {
+            out.extend(quote!(#attr));
+        } else if with_serde {
+            match serde_entries(attr) {
+                Ok(entries) if reset_default => {
+                    let kept = entries.iter().filter(|m| !m.path().is_ident("default"));
+                    out.extend(quote!(#[serde(#(#kept),*)]));
+                }
+                // On a parse error, serde itself reports the problem.
+                _ => out.extend(quote!(#attr)),
+            }
+        }
+    }
+    if with_serde && reset_default {
+        out.extend(quote!(#[serde(default)]));
+    }
+    out
 }
 
 /// Derives view types for different access modes from a model struct.
@@ -131,8 +176,9 @@ struct ViewsField {
 ///   ```
 ///
 /// - `serde` or `serde = true`: Automatically derive `Serialize` for Get views and
-///   `Deserialize` for Create and Patch views. Also adds `deny_unknown_fields` and
-///   appropriate field-level serde attributes.
+///   `Deserialize` for Create and Patch views, which also get `deny_unknown_fields`.
+///   The generated code refers to `::serde`, so your crate must depend on `serde`
+///   with its `derive` feature.
 ///   
 ///   ```rust,ignore
 ///   #[derive(Views)]
@@ -155,14 +201,14 @@ struct ViewsField {
 ///
 /// Controls how the field appears in the `{Model}Create` type:
 /// - `"required"` (default): Field must be provided during creation
-/// - `"optional"`: Field is wrapped in `Option<T>`, with serde's `default` and
-///   `skip_serializing_if` attributes when serde is enabled
+/// - `"optional"`: Field is wrapped in `Option<T>`, with serde's `default` attribute
+///   when serde is enabled
 /// - `"forbidden"`: Field is excluded from the Create view
 ///
 /// ## Patch Mode (`patch = "policy"`)
 ///
 /// Controls how the field appears in the `{Model}Patch` type:
-/// - `"patch"` (default): Field is wrapped in `Patch<T>`, allowing explicit ignore/update
+/// - `"required"` (default): Field is wrapped in `Patch<T>`, allowing explicit ignore/update
 /// - `"optional"`: Field is wrapped in `Patch<Option<T>>`
 /// - `"forbidden"`: Field is excluded from the Patch view
 ///
@@ -170,7 +216,7 @@ struct ViewsField {
 ///
 /// ## Basic Usage
 ///
-/// ```rust,ignore
+/// ```rust
 /// use model_views::Views;
 ///
 /// #[derive(Views)]
@@ -196,7 +242,8 @@ struct ViewsField {
 ///
 /// ## With Serde Support
 ///
-/// ```rust,ignore
+/// ```rust
+/// # use model_views::Views;
 /// #[derive(Views)]
 /// #[views(serde)]
 /// struct User {
@@ -211,20 +258,24 @@ struct ViewsField {
 ///
 /// ## Generic Types
 ///
-/// The macro supports generic parameters:
+/// The macro supports generic parameters. A type parameter used in a field needs a
+/// `View` bound for each mode the field appears in:
 ///
-/// ```rust,ignore
+/// ```rust
+/// # use model_views::{View, ViewModeCreate, ViewModeGet, ViewModePatch, Views};
 /// #[derive(Views)]
-/// struct Container<T> {
+/// struct Container<T: View<ViewModeGet> + View<ViewModeCreate> + View<ViewModePatch>> {
 ///     #[views(get = "required", create = "required", patch = "required")]
 ///     value: T,
 /// }
 /// ```
 ///
-/// # Panics
+/// Generic type parameters cannot be combined with `#[views(serde)]` yet.
 ///
-/// The macro will panic at compile time if:
-/// - Applied to an enum or union (only structs with named fields are supported)
+/// # Errors
+///
+/// The macro reports a compile error if:
+/// - Applied to anything but a struct with named fields
 /// - An unknown policy value is used (e.g., `get = "invalid"`)
 /// - The `crate` attribute contains an invalid path
 ///
@@ -232,202 +283,121 @@ struct ViewsField {
 ///
 /// - View types only include fields that have at least one non-forbidden policy
 /// - If all fields are forbidden for a view mode, that view type is still generated
-///   (as an empty struct)
+///   (as an empty struct), unless the model is generic: an empty struct cannot use
+///   the parameters
 /// - Generated types preserve the original struct's visibility and generic parameters
 /// - Non-`#[views(...)]` attributes from the original struct are copied to generated types
-/// - When serde is enabled, optional create fields get `#[serde(default, skip_serializing_if = "Option::is_none")]`
-#[proc_macro_derive(Views, attributes(views, view))]
-#[allow(clippy::missing_panics_doc,clippy::cognitive_complexity,clippy::too_many_lines)]
+/// - Doc comments and `#[serde(...)]` attributes on fields are copied to the generated fields
+/// - `#[serde(...)]` attributes are only copied when `#[views(serde)]` is enabled. Rust only
+///   accepts them if the model itself also derives `Serialize` or `Deserialize`
+/// - Optional create fields and all patch fields get a plain `#[serde(default)]`, replacing
+///   the model's own `default`: a missing field means `None` or `Patch::Ignore`
+#[proc_macro_derive(Views, attributes(views))]
 pub fn derive_views(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    let meta = ViewsInput::from_derive_input(&input).expect("parse #[derive(Views)]");
+    match ViewsInput::from_derive_input(&input) {
+        Ok(meta) => expand(&input.attrs, meta).into(),
+        Err(e) => e.write_errors().into(),
+    }
+}
 
-    let crate_path: syn::Path = if let Some(s) = &meta.crate_ {
-        syn::parse_str(s).expect("valid path in #[views(crate = \"...\")]")
-    } else {
-        syn::parse_str(BASE_CRATE).unwrap()
-    };
-
-    let with_serde = meta.serde.unwrap_or(false);
-
-    let name = &meta.ident;
-    let (impl_generics, ty_generics, where_clause) = meta.generics.split_for_impl();
-
-    let create_ident = format_ident!("{name}Create");
-    let read_ident = format_ident!("{name}Get");
-    let patch_ident = format_ident!("{name}Patch");
+/// Generates the view types and their `View` impls.
+fn expand(attrs: &[Attribute], meta: ViewsInput) -> proc_macro2::TokenStream {
+    let ViewsInput {
+        ident: name,
+        vis,
+        generics,
+        data,
+        crate_,
+        serde: with_serde,
+    } = meta;
+    let krate = crate_.unwrap_or_else(|| syn::parse_quote!(model_views));
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let mut create_fields = Vec::new();
-    let mut read_fields = Vec::new();
+    let mut get_fields = Vec::new();
     let mut patch_fields = Vec::new();
 
-    // Track whether a given mode actually has any fields
-    let mut has_get = false;
-    let mut has_create = false;
-    let mut has_patch = false;
+    let fields = data.take_struct().expect("darling only accepts structs");
+    for f in &fields.fields {
+        let ident = &f.ident;
+        let fty = &f.ty;
+        let copied = field_attrs(&f.attrs, with_serde, false);
+        let defaulted = field_attrs(&f.attrs, with_serde, true);
 
-    let mv_view = quote!(#crate_path::View);
-    let mv_get = quote!(#crate_path::ViewModeGet);
-    let mv_create = quote!(#crate_path::ViewModeCreate);
-    let mv_patch = quote!(#crate_path::ViewModePatch);
-    let mv_patch_t = quote!(#crate_path::Patch);
-
-    if let darling::ast::Data::Struct(ds) = &meta.data {
-        for f in &ds.fields {
-            let ident = f.ident.clone().expect("named fields only");
-            let fty = &f.ty;
-
-            // policies with defaults
-            let get_p = f.get.as_deref().unwrap_or("required");
-            let crt_p = f.create.as_deref().unwrap_or("required");
-            let patch_p = f.patch.as_deref().unwrap_or("required");
-
-            // ---- GET / READ ----
-            match get_p {
-                "required" => {
-                    has_get = true;
-                    read_fields.push(quote! { pub #ident: <#fty as #mv_view<#mv_get>>::Type, });
-                }
-                "optional" => {
-                    has_get = true;
-                    read_fields.push(quote! {
-                        pub #ident: ::core::option::Option<<#fty as #mv_view<#mv_get>>::Type>,
-                    });
-                }
-                "forbidden" => {}
-                other => panic!("unknown get policy: {other}"),
+        let ty = quote!(<#fty as #krate::View<#krate::ViewModeGet>>::Type);
+        match f.get {
+            Policy::Required => get_fields.push(quote!(#copied pub #ident: #ty)),
+            Policy::Optional => {
+                get_fields.push(quote!(#copied pub #ident: ::core::option::Option<#ty>));
             }
-
-            // ---- CREATE ----
-            match crt_p {
-                "required" => {
-                    has_create = true;
-                    create_fields.push(quote! {
-                        pub #ident: <#fty as #mv_view<#mv_create>>::Type,
-                    });
-                }
-                "optional" => {
-                    has_create = true;
-                    if with_serde {
-                        create_fields.push(quote! {
-                            #[serde(default, skip_serializing_if = "Option::is_none")]
-                        });
-                    }
-                    create_fields.push(quote! {
-                        pub #ident: ::core::option::Option<<#fty as #mv_view<#mv_create>>::Type>,
-                    });
-                }
-                "forbidden" => {}
-                other => panic!("unknown create policy: {other}"),
-            }
-
-            // ---- PATCH ----
-            match patch_p {
-                "required" => {
-                    has_patch = true;
-                    patch_fields.push(quote! {
-                        pub #ident: #mv_patch_t<<#fty as #mv_view<#mv_patch>>::Type>,
-                    });
-                }
-                "optional" => {
-                    has_patch = true;
-                    patch_fields.push(quote! {
-                        pub #ident: #mv_patch_t<::core::option::Option<<#fty as #mv_view<#mv_patch>>::Type>>,
-                    });
-                }
-                "forbidden" => {}
-                other => panic!("unknown patch policy: {other}"),
-            }
+            Policy::Forbidden => {}
         }
-    } else {
-        panic!("#[derive(Views)] supports struct with named fields only");
+
+        let ty = quote!(<#fty as #krate::View<#krate::ViewModeCreate>>::Type);
+        match f.create {
+            Policy::Required => create_fields.push(quote!(#copied pub #ident: #ty)),
+            Policy::Optional => {
+                create_fields.push(quote!(#defaulted pub #ident: ::core::option::Option<#ty>));
+            }
+            Policy::Forbidden => {}
+        }
+
+        let ty = quote!(<#fty as #krate::View<#krate::ViewModePatch>>::Type);
+        match f.patch {
+            Policy::Required => {
+                patch_fields.push(quote!(#defaulted pub #ident: #krate::Patch<#ty>));
+            }
+            Policy::Optional => patch_fields
+                .push(quote!(#defaulted pub #ident: #krate::Patch<::core::option::Option<#ty>>)),
+            Policy::Forbidden => {}
+        }
     }
 
-    // pull locals for quote!
-    let vis = &meta.vis;
-    let struct_attrs: Vec<_> = input
-        .attrs
+    let struct_attrs: Vec<_> = attrs
         .iter()
-        .filter(|attr| !attr.path().is_ident("views"))
+        .filter(|a| !a.path().is_ident("views") && (with_serde || !a.path().is_ident("serde")))
         .collect();
-    let create_ident = &create_ident;
-    let read_ident = &read_ident;
-    let patch_ident = &patch_ident;
 
-    let create_fields_ts = &create_fields;
-    let read_fields_ts = &read_fields;
-    let patch_fields_ts = &patch_fields;
+    let serialize = with_serde.then(|| quote!(#[derive(::serde::Serialize)]));
+    let deserialize = with_serde.then(|| {
+        // serde rejects a duplicate `deny_unknown_fields`
+        let already_denied = struct_attrs
+            .iter()
+            .filter(|a| a.path().is_ident("serde"))
+            .filter_map(|a| serde_entries(a).ok())
+            .flatten()
+            .any(|m| m.path().is_ident("deny_unknown_fields"));
+        let deny = (!already_denied).then(|| quote!(#[serde(deny_unknown_fields)]));
+        quote!(#[derive(::serde::Deserialize)] #deny)
+    });
 
-    // Build items conditionally
-    let mut items = Vec::<proc_macro2::TokenStream>::new();
-
-    let serialize_attrs = if with_serde {
-        quote! {
-            #[derive(::serde::Serialize)]
-            #[serde(deny_unknown_fields)]
+    let view = |suffix: &str, derives, fields: &[proc_macro2::TokenStream]| {
+        // An empty struct cannot use the model's generic parameters.
+        if fields.is_empty() && !generics.params.is_empty() {
+            return quote!();
         }
-    } else {
-        quote! {}
+        let view_ident = format_ident!("{name}{suffix}");
+        let mode = format_ident!("ViewMode{suffix}");
+        quote! {
+            #derives
+            #(#struct_attrs)*
+            #vis struct #view_ident #generics #where_clause {
+                #(#fields,)*
+            }
+
+            impl #impl_generics #krate::View<#krate::#mode> for #name #ty_generics #where_clause {
+                type Type = #view_ident #ty_generics;
+            }
+        }
     };
 
-    let deserialize_attrs = if with_serde {
-        quote! {
-            #[derive(::serde::Deserialize)]
-            #[serde(deny_unknown_fields)]
-        }
-    } else {
-        quote! {}
-    };
-
-    if has_create {
-        items.push(quote! {
-            #deserialize_attrs
-            #(#struct_attrs)*
-            #vis struct #create_ident #ty_generics
-            #where_clause
-            {
-                #(#create_fields_ts)*
-            }
-
-            impl #impl_generics #mv_view<#mv_create> for #name #ty_generics #where_clause {
-                type Type = #create_ident #ty_generics;
-            }
-        });
-    }
-
-    if has_get {
-        items.push(quote! {
-            #serialize_attrs
-            #(#struct_attrs)*
-            #vis struct #read_ident #ty_generics
-            #where_clause
-            {
-                #(#read_fields_ts)*
-            }
-
-            impl #impl_generics #mv_view<#mv_get> for #name #ty_generics #where_clause {
-                type Type = #read_ident #ty_generics;
-            }
-        });
-    }
-
-    if has_patch {
-        items.push(quote! {
-            #[derive(::core::default::Default)]
-            #deserialize_attrs
-            #(#struct_attrs)*
-            #vis struct #patch_ident #ty_generics
-            #where_clause
-            {
-                #(#patch_fields_ts)*
-            }
-
-            impl #impl_generics #mv_view<#mv_patch> for #name #ty_generics #where_clause {
-                type Type = #patch_ident #ty_generics;
-            }
-        });
-    }
-
-    let out = quote! { #(#items)* };
-    out.into()
+    let create = view("Create", quote!(#deserialize), &create_fields);
+    let get = view("Get", quote!(#serialize), &get_fields);
+    let patch = view(
+        "Patch",
+        quote!(#[derive(::core::default::Default)] #deserialize),
+        &patch_fields,
+    );
+    quote!(#create #get #patch)
 }

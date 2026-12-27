@@ -7,6 +7,19 @@
 ///
 /// This is useful in PATCH-style updates where some fields should be updated while others
 /// remain unchanged. Unlike `Option`, `Patch` makes the intent to ignore a value explicit.
+///
+/// # Serde
+///
+/// Any value that is present, including `null`, is an update: `null` for a
+/// `Patch<Option<T>>` clears the value, and for a `Patch<T>` it is an error. `Ignore` means
+/// the field is absent. `#[views(serde)]` sets this up for you. In a hand-written struct,
+/// always add the attribute below; without it, serde reads a missing `Patch<Option<T>>`
+/// as `Update(None)`.
+///
+/// ```rust,ignore
+/// #[serde(default, skip_serializing_if = "Patch::is_ignore")]
+/// name: Patch<Option<String>>,
+/// ```
 #[derive(Default, Debug, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum Patch<T> {
     /// Explicitly indicates that the existing value should remain unchanged
@@ -18,15 +31,18 @@ pub enum Patch<T> {
 
 impl<T> Patch<T> {
     /// Creates a new `Patch` variant that will update to the given value
+    #[must_use]
     pub const fn update(value: T) -> Self {
         Self::Update(value)
     }
 
     /// Creates a new `Patch::Ignore` variant indicating no update should occur
+    #[must_use]
     pub const fn ignore() -> Self {
         Self::Ignore
     }
 
+    /// Returns `true` if the existing value should remain unchanged
     pub const fn is_ignore(&self) -> bool {
         matches!(self, Self::Ignore)
     }
@@ -106,7 +122,7 @@ mod serde {
             S: serde::Serializer,
         {
             match self {
-                Self::Update(v) => serializer.serialize_some(v),
+                Self::Update(v) => v.serialize(serializer),
                 Self::Ignore => serializer.serialize_none(),
             }
         }
@@ -120,9 +136,8 @@ mod serde {
         where
             D: serde::Deserializer<'de>,
         {
-            // Delegate to Option<T> and map back into Patch<T>
-            let opt = Option::<T>::deserialize(deserializer)?;
-            Ok(opt.map_or_else(|| Self::Ignore, |v| Self::Update(v)))
+            // A missing field never gets here: `#[serde(default)]` turns it into `Ignore`
+            T::deserialize(deserializer).map(Self::Update)
         }
     }
 }

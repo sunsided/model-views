@@ -139,14 +139,14 @@
 //! - `create = "optional"`: Field is `Option<T>` in Create view
 //! - `create = "forbidden"`: Field cannot be set during creation
 //!
-//! - `patch = "patch"`: Field is `Patch<T>` in Patch view
+//! - `patch = "required"`: Field is `Patch<T>` in Patch view
 //! - `patch = "optional"`: Field is `Patch<Option<T>>` in Patch view
 //! - `patch = "forbidden"`: Field cannot be modified via patches
 //!
 //! # Features
 //!
 //! - **`derive`** (default): Enables the `#[derive(Views)]` procedural macro
-//! - **`serde`**: Adds `Serialize`/`Deserialize` support for `Patch<T>`
+//! - **`serde`** (default): Adds `Serialize`/`Deserialize` support for `Patch<T>`
 //! - **`uuid`**: Implements `View` for `uuid::Uuid`
 //! - **`chrono`**: Implements `View` for `chrono::DateTime<Utc>`
 //!
@@ -204,11 +204,31 @@ trivial_view!(
     u64,
     i128,
     u128,
+    isize,
+    usize,
     f32,
     f64,
+    char,
     String,
     &'static str
 );
+
+impl<M: ViewMode, T: View<M>> View<M> for Option<T> {
+    type Type = Option<T::Type>;
+}
+
+impl<T: View<ViewModeGet>> View<ViewModeGet> for Vec<T> {
+    type Type = Vec<T::Type>;
+}
+
+impl<T: View<ViewModeCreate>> View<ViewModeCreate> for Vec<T> {
+    type Type = Vec<T::Type>;
+}
+
+/// A patch replaces the whole list, so its items are complete new values.
+impl<T: View<ViewModeCreate>> View<ViewModePatch> for Vec<T> {
+    type Type = Vec<T::Type>;
+}
 
 #[cfg(feature = "uuid")]
 trivial_view!(uuid::Uuid);
