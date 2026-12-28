@@ -172,4 +172,42 @@ mod serde_json_format {
         }
         assert!(from_str::<EventPatch>("{}").unwrap().at.is_ignore());
     }
+
+    #[cfg(feature = "jiff")]
+    #[test]
+    fn jiff_fields_work_with_serde() {
+        #[derive(Views)]
+        #[views(serde)]
+        pub struct Event {
+            pub at: jiff::Timestamp,
+            pub zoned: jiff::ZonedDateTime,
+            pub date: jiff::civil::Date,
+            pub date_time: jiff::civil::DateTime,
+            pub time: jiff::civil::Time,
+        }
+        let p: EventPatch =
+            from_str(r#"{"at":"1970-01-01T00:00:00Z","date":"2025-01-02"}"#).unwrap();
+        assert_eq!(p.at, Patch::Update(jiff::Timestamp::UNIX_EPOCH));
+        assert_eq!(p.date, Patch::Update(jiff::civil::date(2025, 1, 2)));
+        assert!(p.zoned.is_ignore());
+    }
+
+    #[cfg(feature = "time")]
+    #[test]
+    fn time_fields_work_with_serde() {
+        #[derive(Views)]
+        #[views(serde)]
+        pub struct Event {
+            pub at: time::OffsetDateTime,
+            pub local: time::PrimitiveDateTime,
+            pub date: time::Date,
+            pub time: time::Time,
+        }
+        let epoch = time::OffsetDateTime::UNIX_EPOCH;
+        let json = format!(r#"{{"at":{}}}"#, to_string(&epoch).unwrap());
+        assert!(json.contains('['), "documented default format: {json}");
+        let p: EventPatch = from_str(&json).unwrap();
+        assert_eq!(p.at, Patch::Update(epoch));
+        assert!(p.date.is_ignore());
+    }
 }

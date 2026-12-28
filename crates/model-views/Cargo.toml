@@ -14,14 +14,26 @@ readme = "../../README.md"
 [features]
 default = ["derive", "serde"]
 derive = ["dep:model-views-derive"]
-serde = ["dep:serde", "serde/derive", "serde/alloc", "uuid?/serde", "chrono?/serde"]
+serde = [
+    "dep:serde",
+    "serde/derive",
+    "serde/alloc",
+    "uuid?/serde",
+    "chrono?/serde",
+    "jiff?/serde",
+    "time?/serde",
+]
 uuid = ["dep:uuid"]
 chrono = ["dep:chrono"]
+jiff = ["dep:jiff"]
+time = ["dep:time"]
 
 [dependencies]
 chrono = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
 model-views-derive = { version = "0.2.0", path = "../model-views-derive", optional = true }
 serde = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]

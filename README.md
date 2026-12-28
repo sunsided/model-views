@@ -142,6 +142,11 @@ The following cargo features are available:
 - `serde` (default) - Adds `Serialize`/`Deserialize` support for `Patch<T>`
 - `uuid` - Implements `View` for `uuid::Uuid`
 - `chrono` - Implements `View` for `chrono::DateTime<Utc>`
+- `jiff` - Implements `View` for `jiff::{Timestamp, ZonedDateTime}` and `jiff::civil::{Date, DateTime, Time}`
+- `time` - Implements `View` for `time::{OffsetDateTime, PrimitiveDateTime, Date, Time}`
+
+With `serde`, `time` types are number arrays by default. Enable the `serde-human-readable` feature of
+`time` in your own `Cargo.toml` to get strings.
 
 ## Use Cases
 

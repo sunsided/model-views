@@ -149,6 +149,11 @@
 //! - **`serde`** (default): Adds `Serialize`/`Deserialize` support for `Patch<T>`
 //! - **`uuid`**: Implements `View` for `uuid::Uuid`
 //! - **`chrono`**: Implements `View` for `chrono::DateTime<Utc>`
+//! - **`jiff`**: Implements `View` for `jiff::{Timestamp, ZonedDateTime}` and
+//!   `jiff::civil::{Date, DateTime, Time}`
+//! - **`time`**: Implements `View` for `time::{OffsetDateTime, PrimitiveDateTime, Date, Time}`.
+//!   With serde these are number arrays by default; enable `serde-human-readable` on `time`
+//!   for strings
 //!
 //! # Benefits
 //!
@@ -235,3 +240,20 @@ trivial_view!(uuid::Uuid);
 
 #[cfg(feature = "chrono")]
 trivial_view!(chrono::DateTime<chrono::Utc>);
+
+#[cfg(feature = "jiff")]
+trivial_view!(
+    jiff::Timestamp,
+    jiff::ZonedDateTime,
+    jiff::civil::Date,
+    jiff::civil::DateTime,
+    jiff::civil::Time,
+);
+
+#[cfg(feature = "time")]
+trivial_view!(
+    time::OffsetDateTime,
+    time::PrimitiveDateTime,
+    time::Date,
+    time::Time,
+);
