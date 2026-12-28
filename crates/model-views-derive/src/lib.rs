@@ -114,6 +114,54 @@ fn serde_entries(attr: &Attribute) -> syn::Result<Punctuated<Meta, Token![,]>> {
     attr.parse_args_with(Punctuated::parse_terminated)
 }
 
+/// Whether one of the `#[serde(...)]` attributes has the given entry.
+fn has_serde_entry(attrs: &[Attribute], name: &str) -> bool {
+    attrs
+        .iter()
+        .filter(|a| a.path().is_ident("serde"))
+        .filter_map(|a| serde_entries(a).ok())
+        .flatten()
+        .any(|m| m.path().is_ident(name))
+}
+
+/// Whether a type uses the given type parameter.
+fn mentions(ty: proc_macro2::TokenStream, param: &syn::Ident) -> bool {
+    ty.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == *param,
+        proc_macro2::TokenTree::Group(group) => mentions(group.stream(), param),
+        _ => false,
+    })
+}
+
+/// Whether a field uses a type parameter and does not bring its own serde bound.
+fn needs_bound(field: &ViewsField, generics: &syn::Generics) -> bool {
+    let ty = &field.ty;
+    generics
+        .type_params()
+        .any(|p| mentions(quote!(#ty), &p.ident))
+        && !has_serde_entry(&field.attrs, "bound")
+}
+
+/// Requires the views of the given field types to implement a serde trait, because serde
+/// cannot infer bounds for `<T as View<_>>::Type`. This goes on the struct: with bounds on
+/// the fields, serde would also require `T: Default` for `#[serde(default)]`.
+fn serde_bound<'a>(
+    types: impl Iterator<Item = &'a Type>,
+    krate: &syn::Path,
+    mode: &str,
+    serde_trait: &str,
+) -> Option<proc_macro2::TokenStream> {
+    let mode = format_ident!("{mode}");
+    let bounds: Vec<_> = types
+        .map(|ty| {
+            let view = quote!(<#ty as #krate::View<#krate::#mode>>::Type);
+            format!("{view}: {serde_trait}")
+        })
+        .collect();
+    let bounds = bounds.join(", ");
+    (!bounds.is_empty()).then(|| quote!(#[serde(bound = #bounds)]))
+}
+
 /// Copies a model field's attributes. With `reset_default`, a plain `#[serde(default)]`
 /// replaces the model's own default, which has the unwrapped type and would turn a
 /// missing field into a value.
@@ -270,7 +318,22 @@ fn field_attrs(
 /// }
 /// ```
 ///
-/// Generic type parameters cannot be combined with `#[views(serde)]` yet.
+/// With `#[views(serde)]`, a view implements its serde trait if the views of its generic
+/// fields do:
+///
+/// ```rust
+/// # use model_views::{View, ViewModeCreate, ViewModeGet, ViewModePatch, Views};
+/// #[derive(Views)]
+/// #[views(serde)]
+/// struct Page<T: View<ViewModeGet> + View<ViewModeCreate> + View<ViewModePatch>> {
+///     total: u64,
+///     items: Vec<T>,
+/// }
+/// ```
+///
+/// A `#[serde(bound(...))]` on the model or on a field replaces the generated bounds for
+/// it. You need one if a required create field of a generic type has its own
+/// `#[serde(default)]`, because the macro does not add a `Default` bound.
 ///
 /// # Errors
 ///
@@ -359,15 +422,25 @@ fn expand(attrs: &[Attribute], meta: ViewsInput) -> proc_macro2::TokenStream {
         .filter(|a| !a.path().is_ident("views") && (with_serde || !a.path().is_ident("serde")))
         .collect();
 
+    let infer_bounds = with_serde && !has_serde_entry(attrs, "bound");
+    let generic_fields: Vec<_> = fields
+        .iter()
+        .filter(|f| infer_bounds && needs_bound(f, &generics))
+        .collect();
+    let bound = |mode, policy: fn(&ViewsField) -> Policy, serde_trait| {
+        let used = generic_fields
+            .iter()
+            .filter(|f| !matches!(policy(f), Policy::Forbidden));
+        serde_bound(used.map(|f| &f.ty), &krate, mode, serde_trait)
+    };
+    let get_bound = bound("ViewModeGet", |f| f.get, "::serde::Serialize");
+    let create_bound = bound("ViewModeCreate", |f| f.create, "::serde::Deserialize<'de>");
+    let patch_bound = bound("ViewModePatch", |f| f.patch, "::serde::Deserialize<'de>");
+
     let serialize = with_serde.then(|| quote!(#[derive(::serde::Serialize)]));
     let deserialize = with_serde.then(|| {
         // serde rejects a duplicate `deny_unknown_fields`
-        let already_denied = struct_attrs
-            .iter()
-            .filter(|a| a.path().is_ident("serde"))
-            .filter_map(|a| serde_entries(a).ok())
-            .flatten()
-            .any(|m| m.path().is_ident("deny_unknown_fields"));
+        let already_denied = has_serde_entry(attrs, "deny_unknown_fields");
         let deny = (!already_denied).then(|| quote!(#[serde(deny_unknown_fields)]));
         quote!(#[derive(::serde::Deserialize)] #deny)
     });
@@ -392,11 +465,11 @@ fn expand(attrs: &[Attribute], meta: ViewsInput) -> proc_macro2::TokenStream {
         }
     };
 
-    let create = view("Create", quote!(#deserialize), &create_fields);
-    let get = view("Get", quote!(#serialize), &get_fields);
+    let create = view("Create", quote!(#deserialize #create_bound), &create_fields);
+    let get = view("Get", quote!(#serialize #get_bound), &get_fields);
     let patch = view(
         "Patch",
-        quote!(#[derive(::core::default::Default)] #deserialize),
+        quote!(#[derive(::core::default::Default)] #deserialize #patch_bound),
         &patch_fields,
     );
     quote!(#create #get #patch)

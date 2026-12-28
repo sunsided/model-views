@@ -210,4 +210,86 @@ mod serde_json_format {
         assert_eq!(p.at, Patch::Update(epoch));
         assert!(p.date.is_ignore());
     }
+
+    #[derive(Views)]
+    #[views(serde)]
+    pub struct Page<T: View<ViewModeGet> + View<ViewModeCreate> + View<ViewModePatch>> {
+        pub total: u64,
+        pub item: T,
+        pub items: Vec<T>,
+        #[views(create = "optional", patch = "optional")]
+        pub extra: T,
+        #[views(get = "forbidden", create = "forbidden", patch = "forbidden")]
+        pub hidden: T,
+    }
+
+    #[derive(Views)]
+    #[views(serde)]
+    pub struct Outer {
+        pub page: Page<NestedModel>,
+    }
+
+    #[test]
+    fn generic_get_view_serializes() {
+        let nested = || NestedModelGet {
+            id: 1,
+            name: "a".to_string(),
+        };
+        let page = PageGet::<NestedModel> {
+            total: 1,
+            item: nested(),
+            items: vec![nested()],
+            extra: nested(),
+        };
+        let n = r#"{"id":1,"name":"a"}"#;
+        assert_eq!(
+            to_string(&OuterGet { page }).unwrap(),
+            format!(r#"{{"page":{{"total":1,"item":{n},"items":[{n}],"extra":{n}}}}}"#)
+        );
+    }
+
+    // NestedModel is not `Default`, so these also check that no such bound sneaks in.
+    #[test]
+    fn generic_create_and_patch_views_deserialize() {
+        let c: PageCreate<NestedModel> =
+            from_str(r#"{"total":1,"item":{"name":"b"},"items":[{"name":"c"}]}"#).unwrap();
+        assert_eq!((c.item.name.as_str(), c.items[0].name.as_str()), ("b", "c"));
+        assert!(c.extra.is_none());
+
+        let p: PagePatch<NestedModel> = from_str(r#"{"extra":null,"item":{"name":"z"}}"#).unwrap();
+        assert!(matches!(p.extra, Patch::Update(None)));
+        assert!(p.total.is_ignore() && p.items.is_ignore());
+        assert_eq!(
+            p.item.into_option().unwrap().name,
+            Patch::Update("z".to_string())
+        );
+
+        let o: OuterPatch = from_str(r#"{"page":{"total":5}}"#).unwrap();
+        assert_eq!(o.page.into_option().unwrap().total, Patch::Update(5));
+    }
+
+    #[derive(serde::Serialize, Views)]
+    #[views(serde)]
+    pub struct OwnBound<T: View<ViewModeGet> + View<ViewModeCreate> + View<ViewModePatch>> {
+        #[serde(
+            default,
+            bound(
+                serialize = "T: serde::Serialize, <T as View<ViewModeGet>>::Type: serde::Serialize",
+                deserialize = "<T as View<ViewModeCreate>>::Type: serde::Deserialize<'de> + Default, \
+                               <T as View<ViewModePatch>>::Type: serde::Deserialize<'de>"
+            )
+        )]
+        pub value: T,
+    }
+
+    #[test]
+    fn own_bounds_allow_a_default_on_generic_fields() {
+        assert_eq!(from_str::<OwnBoundCreate<u64>>("{}").unwrap().value, 0);
+        assert!(
+            from_str::<OwnBoundPatch<u64>>("{}")
+                .unwrap()
+                .value
+                .is_ignore()
+        );
+    }
 }
